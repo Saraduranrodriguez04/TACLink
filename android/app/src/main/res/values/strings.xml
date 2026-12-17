@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">TACLink</string>
+    <string name="home">Inicio</string>
+    <string name="cerrar_sesion">Cerrar sesión</string>
+    <string name="volver">Volver</string>
+    <string name="mis_datos">Mis datos</string>
+    <string name="mis_tac">Mis TAC</string>
+</resources>

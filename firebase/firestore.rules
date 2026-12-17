@@ -1,0 +1,112 @@
+rules_version = '2';
+
+// Reglas de seguridad de TACLink.
+// Antes la base de datos no tenía reglas propias: cualquier usuario con sesión podía leer
+// y modificar todas las solicitudes. Ahora cada rol solo hace lo que le corresponde.
+// Despliegue: desde la carpeta firebase/ ->  firebase deploy --only firestore
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------------------------------------------------------- funciones
+    function autenticado() {
+      return request.auth != null;
+    }
+    function perfil() {
+      return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data;
+    }
+    function rol() {
+      return perfil().rol;
+    }
+    function tieneRol(roles) {
+      return autenticado() && rol() in roles;
+    }
+    function esPersonal() {
+      return tieneRol(['URGENCIAS', 'RADIOLOGIA', 'NEUROLOGIA', 'ADMIN']);
+    }
+    function esAdmin() {
+      return tieneRol(['ADMIN']);
+    }
+    // Campos que cambia esta escritura
+    function cambia() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+    function pasaDe(antes, despues) {
+      return resource.data.estado == antes && request.resource.data.estado == despues;
+    }
+
+    // ---------------------------------------------------------------- usuarios/{uid}
+    match /usuarios/{uid} {
+      // Cada uno lee su perfil; el personal puede leer perfiles (p. ej. para auditoría).
+      allow read: if autenticado() && (request.auth.uid == uid || esPersonal());
+
+      // Al registrarse, uno mismo solo puede crearse como PACIENTE.
+      allow create: if autenticado() && request.auth.uid == uid
+                    && request.resource.data.rol == 'PACIENTE'
+                    && request.resource.data.email == request.auth.token.email;
+
+      // Puede editar sus datos personales, pero no su rol, email ni si está activo.
+      allow update: if autenticado() && request.auth.uid == uid
+                    && !cambia().hasAny(['rol', 'email', 'activo', 'creadoAt']);
+
+      // El administrador puede todo (asignar roles, desactivar usuarios).
+      allow create, update, delete: if esAdmin();
+    }
+
+    // ---------------------------------------------------------------- solicitudes_tac/{id}
+    match /solicitudes_tac/{id} {
+
+      // Personal: lee todas. Paciente: solo las de su DNI.
+      allow read: if esPersonal()
+                  || (tieneRol(['PACIENTE']) && perfil().dni != ''
+                      && resource.data.pacienteDni == perfil().dni);
+
+      // Solo Urgencias (o admin) crea, y siempre en PENDIENTE.
+      allow create: if tieneRol(['URGENCIAS', 'ADMIN'])
+                    && request.resource.data.estado == 'PENDIENTE'
+                    && request.resource.data.creadaPorUid == request.auth.uid;
+
+      // Transiciones de estado permitidas (ver EstadoSolicitud.kt)
+      allow update: if
+          // Urgencias cancela una pendiente
+          (tieneRol(['URGENCIAS', 'ADMIN']) && pasaDe('PENDIENTE', 'CANCELADA')
+              && cambia().hasOnly(['estado', 'cerradaAt', 'cerradaPorEmail']))
+          // Radiología acepta
+       || (tieneRol(['RADIOLOGIA', 'ADMIN']) && pasaDe('PENDIENTE', 'EN_PROCESO')
+              && cambia().hasOnly(['estado', 'aceptadaAt', 'aceptadaPorEmail']))
+          // Radiología rechaza
+       || (tieneRol(['RADIOLOGIA', 'ADMIN'])
+              && resource.data.estado in ['PENDIENTE', 'EN_PROCESO']
+              && request.resource.data.estado == 'RECHAZADA'
+              && cambia().hasOnly(['estado', 'rechazoMotivo', 'cerradaAt', 'cerradaPorEmail']))
+          // Radiología añade imágenes mientras está en proceso
+       || (tieneRol(['RADIOLOGIA', 'ADMIN']) && resource.data.estado == 'EN_PROCESO'
+              && cambia().hasOnly(['imagenesTac']))
+          // Radiología sube el informe
+       || (tieneRol(['RADIOLOGIA', 'ADMIN']) && pasaDe('EN_PROCESO', 'COMPLETADO')
+              && cambia().hasOnly(['estado', 'informeTexto', 'informeSubidoAt', 'informeSubidoPorEmail']))
+          // Neurología redacta su informe y valida (el informe es obligatorio)
+       || (tieneRol(['NEUROLOGIA', 'ADMIN']) && pasaDe('COMPLETADO', 'ENVIADO')
+              && cambia().hasOnly(['estado', 'validadaAt', 'validadaPorEmail',
+                                   'diagnosticoNeurologico', 'informeNeurologico'])
+              && request.resource.data.diagnosticoNeurologico is string
+              && request.resource.data.diagnosticoNeurologico.size() > 0
+              && request.resource.data.informeNeurologico is string
+              && request.resource.data.informeNeurologico.size() > 0);
+
+      // No se borra nada desde la app (trazabilidad). Solo el admin, si hiciera falta.
+      allow delete: if esAdmin();
+
+      // ------------------------------------------------ historial de cambios (auditoría)
+      match /eventos/{eventoId} {
+        allow read: if esPersonal();
+        allow create: if esPersonal() && request.resource.data.usuarioUid == request.auth.uid;
+        allow update, delete: if false;   // el historial no se modifica
+      }
+    }
+
+    // Cualquier otra colección (p. ej. las antiguas "Medicos" o "pacientes"): cerrada.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
