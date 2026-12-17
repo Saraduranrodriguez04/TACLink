@@ -1,0 +1,21 @@
+# Android / Gradle
+*.iml
+.gradle/
+.kotlin/
+build/
+local.properties
+.idea/
+captures/
+.externalNativeBuild
+.cxx
+.DS_Store
+
+# Secretos: no subir nunca
+google-services.json
+*serviceAccount*.json
+*-firebase-adminsdk-*.json
+.env
+
+# Python
+__pycache__/
+.venv/
