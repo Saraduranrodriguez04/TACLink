@@ -8,7 +8,7 @@ La app mejora la coordinación entre servicios, reduce los tiempos de respuesta 
 
 El proyecto nació en la asignatura *Gestión de Servicios y Tecnologías de la Información* del **Grado en Ingeniería de la Salud (Universidad de Sevilla)**. Ahora lo estoy ampliando como **Trabajo de Fin de Grado**, incorporando **inteligencia artificial** para apoyar el triaje.
 
-> 🚧 Proyecto en desarrollo (TFG 2026-27).
+> Proyecto en desarrollo (TFG 2026-27).
 
 ## Funcionalidades
 
